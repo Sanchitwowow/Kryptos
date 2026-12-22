@@ -3,53 +3,53 @@ from rsa_slicer.models import ChallengeData
 
 
 def _parse_int(raw: str) -> int:
-    cleaned = raw.strip().strip(",").replace("_", "")
-    return int(cleaned, 0)
+    s = raw.strip().rstrip(",").replace("_", "")
+    return int(s, 0)
 
 
 def parse_challenge_file(path: str | Path) -> ChallengeData:
-    """Safely parse key=value lines from a .txt file into ChallengeData."""
-    file_path = Path(path)
-    if not file_path.is_file():
-        raise FileNotFoundError(f"Challenge file not found: {file_path}")
+    fp = Path(path)
+    if not fp.is_file():
+        raise FileNotFoundError(f"File not found: {fp}")
 
-    values: dict[str, int] = {}
-    raw_strings: dict[str, str] = {}
+    vals: dict[str, int] = {}
+    prefix: str | None = None
 
-    for line in file_path.read_text(encoding="utf-8").splitlines():
+    for line in fp.read_text(encoding="utf-8").splitlines():
         line = line.strip()
         if not line or line.startswith("#") or "=" not in line:
             continue
-        key, val = line.split("=", 1)
-        key = key.strip().lower()
-        val = val.strip()
 
-        if key in ("known_prefix", "prefix"):
-            raw_strings[key] = val.strip("\"'")
+        k, v = line.split("=", 1)
+        k = k.strip().lower()
+        v = v.strip()
+
+        if k in ("known_prefix", "prefix"):
+            prefix = v.strip().strip('"').strip("'")
             continue
 
         try:
-            values[key] = _parse_int(val)
+            vals[k] = _parse_int(v)
         except ValueError as exc:
-            raise ValueError(f"Invalid integer for '{key}': {val}") from exc
+            raise ValueError(f"Invalid integer for '{k}': {v}") from exc
 
-    # Gather numbered keys (n1, n2, ..., e1, e2, ..., c1/ct1, ...)
-    n_list = [values[k] for k in sorted(values) if k.startswith("n") and k[1:].isdigit()]
-    e_list = [values[k] for k in sorted(values) if k.startswith("e") and k[1:].isdigit()]
+    n_list = [vals[k] for k in sorted(vals) if k.startswith("n") and k[1:].isdigit()]
+    e_list = [vals[k] for k in sorted(vals) if k.startswith("e") and k[1:].isdigit()]
     c_list = [
-        values[k]
-        for k in sorted(values)
-        if (k.startswith("ct") and k[2:].isdigit()) or (k.startswith("c") and k[1:].isdigit())
+        vals[k]
+        for k in sorted(vals)
+        if (k.startswith("c") and k[1:].isdigit()) or (k.startswith("ct") and k[2:].isdigit())
     ]
 
-    n = values.get("n") or (n_list[0] if n_list else None)
-    e = values.get("e") or (e_list[0] if e_list else None)
-    c = values.get("c") or values.get("ct") or values.get("ciphertext") or (c_list[0] if c_list else None)
+    n = vals.get("n") if "n" in vals else (n_list[0] if n_list else None)
+    e = vals.get("e") if "e" in vals else (e_list[0] if e_list else None)
+    c = vals.get("c", vals.get("ct", vals.get("ciphertext")))
+    if c is None and c_list:
+        c = c_list[0]
 
     if n is None or e is None:
-        raise ValueError("Challenge file must contain at least 'n' and 'e'")
+        raise ValueError("Challenge file must include 'n' and 'e'")
 
-    prefix_str = raw_strings.get("known_prefix") or raw_strings.get("prefix")
     return ChallengeData(
         n=n,
         e=e,
@@ -57,9 +57,9 @@ def parse_challenge_file(path: str | Path) -> ChallengeData:
         n_list=n_list,
         e_list=e_list,
         c_list=c_list,
-        dp=values.get("dp"),
-        dq=values.get("dq"),
-        p_hint=values.get("p_hint"),
-        known_prefix=prefix_str.encode("utf-8") if prefix_str else None,
-        unknown_bytes=values.get("unknown_bytes"),
+        dp=vals.get("dp"),
+        dq=vals.get("dq"),
+        p_hint=vals.get("p_hint"),
+        known_prefix=prefix.encode("utf-8") if prefix is not None else None,
+        unknown_bytes=vals.get("unknown_bytes"),
     )
